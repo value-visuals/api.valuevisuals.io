@@ -1,343 +1,203 @@
-# ValueVisuals API
+# Value Visuals API
 
-Node/Express API providing crypto, metals, Polymarket, portfolio, and account endpoints for the valuevisuals app.
+The back-end API for Value Visuals, a financial market
+intelligence and portfolio visualization platform.
 
-## Overview
+The API provides market data, historical asset valuations,
+global asset rankings, portfolio management and account
+services to the Value Visuals application.
 
-* **Auth:** Firebase ID tokens via `Authorization: Bearer <idToken>` (see *Authentication*).
-* **Mail:** Postmark for transactional emails (welcome, volunteer notifications).
-* **Uploads:** Single-file upload endpoint for volunteer applications.
-* **Rate limiting & CORS:** Configurable via environment variables.
-* **Health:** `/health` for readiness checks.
+## Technology Stack
 
-> **Project Structure**
-```
-api.valuevisuals.org/
-    ├── Dockerfile
-    ├── firebase-service-account.json
-    ├── index.js
-    ├── package-lock.json
-    ├── package.json
-    ├── secrets.txt
-    ├── wallets.txt
-    ├── config/
-    │   ├── firebase.js
-    │   └── upload.js
-    ├── controllers/
-    │   ├── core.controller.js
-    │   │   - (fn) addCareers()
-    │   │   - (fn) applyVolunteer()
-    │   │   - (fn) getCareer()
-    │   │   - (fn) getCareers()
-    │   │   - (fn) health()
-    │   │   - (fn) listVolunteers()
-    │   │   - (fn) me()
-    │   │   - (fn) mirrorAuthedEmail()
-    │   │   - (fn) signin()
-    │   │   - (fn) signout()
-    │   │   - (fn) signup()
-    │   │   - (fn) subscribe()
-    │   │   - (fn) subscriberCount()
-    │   ├── crypto.controller.js
-    │   │   - (fn) getChart()
-    │   │   - (fn) getGlobal()
-    │   │   - (fn) getSummary()
-    │   ├── metals.controller.js
-    │   │   - (fn) getChart()
-    │   │   - (fn) getSummary()
-    │   ├── polymarket.controller.js
-    │   │   - (fn) getPolymarketBitcoin()
-    │   │   - (fn) getPolymarketEthereum()
-    │   │   - (fn) getPolymarketGold()
-    │   │   - (fn) getPolymarketSilver()
-    │   ├── portfolio.btc.data.controller.js
-    │   │   - (fn) getPortfolioChart()
-    │   │   - (fn) getPortfolioSummary()
-    │   ├── portfolio.eth.data.controller.js
-    │   │   - (fn) getPortfolioChart()
-    │   │   - (fn) getPortfolioSummary()
-    │   └── user.portfolio.controller.js
-    │       - (fn) deletePreciousHolding()
-    │       - (fn) deleteUserWallet()
-    │       - (fn) getPreciousHoldings()
-    │       - (fn) getUserWallets()
-    │       - (fn) savePreciousHolding()
-    │       - (fn) saveUserWallet()
-    │       - (fn) updatePreciousHolding()
-    │       - (fn) updateUserWallet()
-    ├── mail/
-    │   └── postmark.js
-    │       - (fn) notifyAdminOfVolunteer()
-    │       - (fn) sendVolunteerApplicationReceipt()
-    │       - (fn) sendWelcomeEmail()
-    ├── middlewares/
-    │   ├── auth.js
-    │   │   - (fn) requireAuth()
-    │   └── error.js
-    │       - (fn) errorHandler()
-    │       - (fn) notFound()
-    └── routes/
-        └── routes.js
-```
+- Node.js 22
+- Express.js
+- Firebase Admin SDK
+- Cloud Firestore
+- Firebase Authentication
+- Docker
+- GitHub Actions
+- DigitalOcean App Platform
+- Cloudflare
 
-## Tech Stack
+## Features
 
-* **Runtime:** Node.js
-* **Framework:** Express
-* **Auth:** Firebase Admin (service account JSON)
-* **Mail:** Postmark
-* **File Uploads:** Multer (via `upload.js` config)
-* **Misc:** CORS, rate limiting, structured error handling
+- Cryptocurrency market data
+- Precious metals market data
+- Historical asset prices and chart data
+- Global asset market capitalization rankings
+- Market intelligence and prediction market data
+- Multi-currency support (USD, EUR, GBP)
+- Portfolio management and asset tracking
+- User authentication and account management
+- Market data caching and response optimization
 
-## Requirements
+## Architecture
 
-* Node 18+ (recommended)
-* A Firebase service account JSON: `firebase-service-account.json` at repo root
-* Postmark server token (if using mail features)
+Value Visuals maintains independent services for application
+delivery, API processing and market data ingestion.
 
-## Getting Started
+- **Application:** Next.js front-end
+- **API:** Node.js and Express
+- **Market Data Engine:** Market data collection and processing
+- **Database:** Cloud Firestore
+- **Authentication:** Firebase Authentication
+- **Infrastructure:** Docker and DigitalOcean
+- **Edge Protection:** Cloudflare
 
-### 1) Install
+## API
+
+The API supports public market data endpoints and protected
+endpoints for authenticated account and portfolio operations.
+
+Protected endpoints require a valid Firebase ID token.
+
+## Local Development
+
+### Prerequisites
+
+- Node.js 22
+- npm
+- Firebase project credentials
+- Docker (optional)
+
+### Installation
 
 ```bash
-npm install
+git clone https://github.com/value-visuals/api.valuevisuals.io.git
+cd api.valuevisuals.io
+npm ci
 ```
 
-### 2) Environment
+### Environment Configuration
 
-Create a `.env` with the following keys (discovered from the codebase):
+Configure a local `.env` file with the required application
+environment variables.
 
-```env
-# Server
-PORT=5015
-CORS_ORIGINS=http://localhost:3000, https://yourdomain.org, https://app.yourdomain.org
-GOOGLE_APPLICATION_CREDENTIALS=./firebase-service-account.json
-TURNSTILE_SECRET_KEY=
+Required configuration includes:
 
-# Storage
-STORAGE_BUCKET=yourdomain.firebasestorage.app
+- Firebase project and service account credentials
+- Authorized CORS origins
+- Application environment configuration
+- External service credentials, where applicable
 
-# Mail (Postmark)
-POSTMARK_TOKEN=
-FROM_EMAIL=email@yourdomain.org
-POSTMARK_MESSAGE_STREAM=outbound
+Firebase Admin credentials are supplied through environment
+variables. Credentials must not be committed to the repository
+or included in container images.
 
-# Firebase
-FIREBASE_WEB_API_KEY=
-
-# bitcoin blockstream data
-MEMPOOL_API_BASE=https://blockstream.info/api
-ENTERPRISE_MEMPOOL_API_BASE=https://enterprise.blockstream.info/api
-BLOCKSTREAM_ENTERPRISE_LOGIN_URL=https://login.blockstream.com/realms/blockstream-public/protocol/openid-connect/token
-BLOCKSTREAM_CLIENT_ID=
-BLOCKSTREAM_CLIENT_SECRET=
-
-# Crypto APIs
-ETHERSCAN_API_KEY=
-ETHERSCAN_API_BASE=https://api.etherscan.io/v2/api
-ETHERSCAN_CHAIN_ID=1
-
-# Metals Data Providers
-METALS_PROVIDER=goldapi
-GOLD_API_KEY=
-METALS_CACHE_TTL_MS=30000
-METALS_API_KEY=
-TWELVE_DATA_METALS_API_KEY=
-ALLOW_SYNTHETIC_PRICES=true
-
-# Commodities Data Providers
-API_NINJA_API_KEY=
-
-```
-
-> The Firebase Admin SDK will load credentials from `firebase-service-account.json` at the project root.
-
-### 3) Run (development)
+### Start Development Server
 
 ```bash
 npm run dev
 ```
 
-### 4) Run (production)
+The local API is available on port `5015`.
 
 ```bash
-npm start
-# equivalent to: NODE_ENV=production node index.js
+curl http://localhost:5015/api/health
 ```
 
-### 5) Docker (optional)
+### Testing
 
 ```bash
-# Build and run
-docker build -t yourdomain-api .
-docker run --rm -p 3001:3001 --env-file .env -v "$(pwd)"/firebase-service-account.json:/app/firebase-service-account.json:ro yourdomain-api
+npm test
 ```
 
-## Authentication
-
-Most data endpoints require Firebase authentication:
-
-* Send the Firebase ID token from your frontend sign-in flow in the **Authorization** header:
-
-  ```
-  Authorization: Bearer <FIREBASE_ID_TOKEN>
-  ```
-* The middleware `requireAuth` verifies the token and attaches the user to the request.
-
-### Test your token
+### Dependency Security Audit
 
 ```bash
-curl -i http://localhost:3001/me \
-  -H "Authorization: Bearer $ID_TOKEN"
+npm audit --omit=dev
 ```
 
-## Endpoints (High-Level)
+Dependency updates should be reviewed and tested before
+deployment to production.
 
-> See `routes/routes.js` and controller files in `controllers/` for full details.
+## Docker
 
-### Public
+The API uses a multi-stage Docker build with a lightweight
+Alpine-based Node.js runtime.
 
-* `GET /health` — readiness check
-* `POST /auth/signup` — create account
-* `POST /auth/signin` — sign in
-* `POST /subscribe` — newsletter subscription
-* `GET /subscribers/count` — count of subscribers
-* `GET /get-careers` — list careers
-* `GET /get-career/:id` — single career
-* `GET /volunteers` — list volunteers
-* `POST /volunteers/apply` — submit application (multipart upload)
-
-### Requires Auth (`Authorization: Bearer <token>`)
-
-* **Auth & Profile**
-
-  * `POST /auth/signout`
-  * `GET /me`
-  * `PUT /user/email/mirror`
-* **Crypto**
-
-  * `GET /crypto/global`, `GET /crypto/summary`, `GET /crypto/chart`
-* **Metals**
-
-  * `GET /metals/summary`, `GET /metals/chart`
-* **Polymarket**
-
-  * `GET /polymarket/bitcoin`, `GET /polymarket/ethereum`, `GET /polymarket/gold`, `GET /polymarket/silver`
-* **Portfolio**
-
-  * BTC: `GET /portfolio/btc/summary`, `GET /portfolio/btc/chart`
-  * ETH: `GET /portfolio/eth/summary`, `GET /portfolio/eth/chart`
-* **User Wallets (crypto)**
-
-  * `GET /user/wallets`, `POST /user/wallets`, `PUT /user/wallets`, `DELETE /user/wallets`
-* **User Metals Wallet**
-
-  * `GET /user/metalswallet`, `POST /user/metalswallet`, `PUT /user/metalswallet`, `DELETE /user/metalswallet`
-
-## Example Requests
-
-### Sign in (public)
+### Build
 
 ```bash
-curl -X POST http://localhost:3001/auth/signin \
-  -H "Content-Type: application/json" \
-  -d '{"email":"test@example.com","password":"hunter2"}'
+docker build -t valuevisuals-api .
 ```
 
-### Get crypto summary (auth)
+### Run
 
 ```bash
-curl http://localhost:3001/crypto/summary \
-  -H "Authorization: Bearer $ID_TOKEN"
+docker run --rm \
+  --name valuevisuals-api \
+  --env-file .env \
+  -p 127.0.0.1:5015:5015 \
+  valuevisuals-api
 ```
 
-### Submit volunteer application (public upload)
+The container runs as a non-root user and includes a health
+check for monitoring application availability.
 
-```bash
-curl -X POST http://localhost:3001/volunteers/apply \
-  -H "Content-Type: multipart/form-data" \
-  -F "resume=@/path/to/resume.pdf" \
-  -F "name=Alice"
+## Deployment
+
+Container images are built and published through GitHub Actions
+to DigitalOcean Container Registry.
+
+The API is deployed through DigitalOcean App Platform.
+
+### Branches
+
+| Branch | Purpose |
+|--------|---------|
+| `test` | Development and integration testing |
+| `qa` | Quality assurance and release validation |
+| `main` | Production releases |
+
+Changes are promoted through the following release process:
+
+```text
+test → qa → main
 ```
 
-### Manage wallets (auth)
+Container images are tagged according to their source branch.
+Production deployments use the `main` image.
 
-```bash
-# create
-curl -X POST http://localhost:3001/user/wallets \
-  -H "Authorization: Bearer $ID_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"address":"0x...","label":"Main"}'
+## Security
 
-# list
-curl http://localhost:3001/user/wallets \
-  -H "Authorization: Bearer $ID_TOKEN"
-```
+The API implements layered security controls across the
+application, deployment infrastructure and network edge.
 
-## Scripts
+- HTTPS encryption
+- Origin access protection
+- Cloudflare web application firewall
+- Explicit CORS origin configuration
+- HTTP security headers
+- Request body size restrictions
+- API rate limiting
+- Firebase token authentication
+- Protected account and portfolio operations
+- Encrypted production environment variables
+- Non-root container execution
+- Dependency vulnerability monitoring
 
-```json
-{
-  "scripts": {
-    "dev": "nodemon index.js",
-    "start": "NODE_ENV=production node index.js"
-  }
-}
-```
+Security configurations and credentials are maintained
+separately from the public repository.
 
-## Error Handling
+Security updates are implemented incrementally and validated
+before production deployment.
 
-* Centralized error and 404 handling provided by `middlewares/error.js` (`errorHandler`, `notFound`).
-* Non-2xx responses include standardized error messages.
+## Related Projects
 
-## Rate Limiting & CORS
+| Project | Repository |
+|---------|------------|
+| Value Visuals Application | [app.valuevisuals.io](https://github.com/value-visuals/app.valuevisuals.io) |
+| Value Visuals API | [api.valuevisuals.io](https://github.com/value-visuals/api.valuevisuals.io) |
+| Market Data Engine | [market-data-engine](https://github.com/value-visuals/market-data-engine) |
 
-* **Rate limit:** configured via `RATE_LIMIT_MAX`.
-* **CORS:** allowed origins via `CORS_ORIGINS` (comma-separated list).
+## Links
 
-## Mail
+- [Value Visuals](https://valuevisuals.io)
+- [Application](https://app.valuevisuals.io)
+- [GitHub](https://github.com/value-visuals)
+- [X](https://x.com/value_visuals)
 
-* Implemented via `mail/postmark.js`.
-* Requires `POSTMARK_TOKEN`, `POSTMARK_MESSAGE_STREAM`, and `FROM_EMAIL`.
+---
 
-
-## Endpoint summary
-```
-| Method | Path                     | Controller Function                | Auth Required |
-| ------ | ------------------------ | ---------------------------------- | ------------- |
-| GET    | `/health`                | `core.health`                      | No            |
-| POST   | `/auth/signup`           | `core.signup`                      | No            |
-| POST   | `/auth/signin`           | `core.signin`                      | No            |
-| POST   | `/auth/signout`          | `core.signout`                     | Yes           |
-| GET    | `/me`                    | `core.me`                          | Yes           |
-| POST   | `/subscribe`             | `core.subscribe`                   | No            |
-| GET    | `/subscribers/count`     | `core.subscriberCount`             | No            |
-| GET    | `/get-careers`           | `core.getCareers`                  | No            |
-| GET    | `/get-career/:id`        | `core.getCareer`                   | No            |
-| POST   | `/add-careers`           | `core.addCareers`                  | Yes           |
-| GET    | `/volunteers`            | `core.listVolunteers`              | No            |
-| POST   | `/volunteers/apply`      | `core.applyVolunteer`              | No            |
-| GET    | `/crypto/global`         | `crypto.getGlobal`                 | Yes           |
-| GET    | `/crypto/summary`        | `crypto.getSummary`                | Yes           |
-| GET    | `/crypto/chart`          | `crypto.getChart`                  | Yes           |
-| GET    | `/polymarket/bitcoin`    | `polymarket.getPolymarketBitcoin`  | Yes           |
-| GET    | `/polymarket/ethereum`   | `polymarket.getPolymarketEthereum` | Yes           |
-| GET    | `/polymarket/gold`       | `polymarket.getPolymarketGold`     | Yes           |
-| GET    | `/polymarket/silver`     | `polymarket.getPolymarketSilver`   | Yes           |
-| GET    | `/metals/summary`        | `metals.getSummary`                | Yes           |
-| GET    | `/metals/chart`          | `metals.getChart`                  | Yes           |
-| GET    | `/portfolio/btc/summary` | `portfolioBTC.getPortfolioSummary` | Yes           |
-| GET    | `/portfolio/btc/chart`   | `portfolioBTC.getPortfolioChart`   | Yes           |
-| GET    | `/portfolio/eth/summary` | `portfolioETH.getPortfolioSummary` | Yes           |
-| GET    | `/portfolio/eth/chart`   | `portfolioETH.getPortfolioChart`   | Yes           |
-| GET    | `/user/wallets`          | `user.getUserWallets`              | Yes           |
-| PUT    | `/user/wallets`          | `user.updateUserWallet`            | Yes           |
-| POST   | `/user/wallets`          | `user.saveUserWallet`              | Yes           |
-| DELETE | `/user/wallets`          | `user.deleteUserWallet`            | Yes           |
-| GET    | `/user/metalswallet`     | `user.getPreciousHoldings`         | Yes           |
-| PUT    | `/user/metalswallet`     | `user.updatePreciousHolding`       | Yes           |
-| POST   | `/user/metalswallet`     | `user.savePreciousHolding`         | Yes           |
-| DELETE | `/user/metalswallet`     | `user.deletePreciousHolding`       | Yes           |
-| PUT    | `/user/email/mirror`     | `core.mirrorAuthedEmail`           | Yes           |
-
-```
+Value Visuals — Financial Market Intelligence and Portfolio Visualization.
