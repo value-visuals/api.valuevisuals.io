@@ -258,27 +258,75 @@ function isValidEmail(email) {
 
 export async function subscribe(req, res, next) {
   try {
-    const { email } = req.body || {};
+    const { email, interests } = req.body || {};
 
-    if (!email || typeof email !== "string") return res.status(400).json({ error: "Email is required" });
+    if (!email || typeof email !== "string") {
+      return res.status(400).json({ error: "Email is required" });
+    }
 
     const normalized = email.trim().toLowerCase();
-    if (!isValidEmail(normalized) || normalized.length > 254 || normalized.includes("/")) return res.status(400).json({ error: "Valid email required" });
+
+    if (
+      !isValidEmail(normalized) ||
+      normalized.length > 254 ||
+      normalized.includes("/")
+    ) {
+      return res.status(400).json({ error: "Valid email required" });
+    }
+
+    // Validate subscription interests when provided.
+    if (interests !== undefined) {
+      if (
+        !Array.isArray(interests) ||
+        interests.length < 1 ||
+        interests.length > 20 ||
+        !interests.every(
+          (interest) =>
+            typeof interest === "string" &&
+            /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(interest)
+        ) ||
+        new Set(interests).size !== interests.length
+      ) {
+        return res.status(400).json({
+          error: "Invalid subscription interests",
+        });
+      }
+    }
 
     const subscriberRef = db.collection("subscribers").doc(normalized);
-    const existing = await subscriberRef.get();
-    await subscriberRef.set(
-      {
-        email: normalized,
-        createdAt: FieldValue.serverTimestamp(),
-        subscribed: true,
-      },
-      { merge: true }
-    );
 
-    if (!existing.exists || existing.data()?.subscribed !== true) {
-      void Promise.resolve().then(() => sendWelcomeEmail(normalized))
-        .catch((err) => console.error("Welcome email failed:", err?.message || err));
+    const shouldSendWelcome = await db.runTransaction(async (transaction) => {
+      const existing = await transaction.get(subscriberRef);
+
+      const subscriberData = {
+        email: normalized,
+        subscribed: true,
+        updatedAt: FieldValue.serverTimestamp(),
+      };
+
+      if (!existing.exists) {
+        subscriberData.createdAt = FieldValue.serverTimestamp();
+      }
+
+      if (interests !== undefined) {
+        subscriberData.interests = interests;
+      }
+
+      if (existing.exists) {
+        transaction.update(subscriberRef, subscriberData);
+      } else {
+        transaction.set(subscriberRef, subscriberData);
+      }
+
+      return !existing.exists || existing.data()?.subscribed !== true;
+    });
+
+    if (shouldSendWelcome) {
+      void Promise.resolve()
+        .then(() => sendWelcomeEmail(normalized))
+        .catch((err) =>
+          console.error("Welcome email failed:", err?.message || err)
+        );
     }
 
     return res.json({ message: `Saved: ${normalized}` });
