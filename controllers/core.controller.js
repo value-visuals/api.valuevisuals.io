@@ -2,16 +2,34 @@ import fetch from "node-fetch";
 import mime from "mime";
 import { FieldValue } from "firebase-admin/firestore";
 import { auth, db, bucket } from "../config/firebase.js";
-import { sendWelcomeEmail, sendVolunteerApplicationReceipt, notifyAdminOfVolunteer } from "../mail/postmark.js";
+
+import {
+  sendWelcomeEmail,
+  sendAccountWelcomeEmail,
+  sendVolunteerApplicationReceipt,
+  notifyAdminOfVolunteer,
+} from "../mail/postmark.js";
+
+import {
+  normalizeInterests,
+  isRecentAccount,
+  needsProfileRepair,
+  ensureUserProfile,
+  deliverAccountWelcome,
+} from "../services/user-profile.service.js";
 
 const FIREBASE_WEB_API_KEY = process.env.FIREBASE_WEB_API_KEY;
 const MIN_PASSWORD_LEN = Number(process.env.MIN_PASSWORD_LEN || 8);
-const ALLOWED_INTERESTS = new Set(["bitcoin", "ethereum", "gold", "silver"]);
+
+const timestamp = () => FieldValue.serverTimestamp();
 
 // Health
 
 export async function health(_req, res) {
-  res.json({ status: "ok", timestamp: new Date().toISOString() });
+  res.json({
+    status: "ok",
+    timestamp: new Date().toISOString(),
+  });
 }
 
 // Auth
@@ -20,10 +38,18 @@ export async function signup(req, res, next) {
   try {
     const { email, password, displayName, interests } = req.body || {};
 
-    if (!isValidEmail(email)) return res.status(400).json({ error: "Valid email required" });
+    if (!isValidEmail(email)) {
+      return res.status(400).json({ error: "Valid email required" });
+    }
 
-    if (typeof password !== "string" || password.length < MIN_PASSWORD_LEN || password.length > 4096) {
-      return res.status(400).json({ error: `Password must be at least ${MIN_PASSWORD_LEN} characters` });
+    if (
+      typeof password !== "string" ||
+      password.length < MIN_PASSWORD_LEN ||
+      password.length > 4096
+    ) {
+      return res.status(400).json({
+        error: `Password must be at least ${MIN_PASSWORD_LEN} characters`,
+      });
     }
 
     const normalizedEmail = String(email).trim().toLowerCase();
@@ -32,7 +58,10 @@ export async function signup(req, res, next) {
     const userRecord = await auth.createUser({
       email: normalizedEmail,
       password,
-      displayName: typeof displayName === "string" ? displayName.trim().slice(0, 100) : undefined,
+      displayName:
+        typeof displayName === "string"
+          ? displayName.trim().slice(0, 100)
+          : undefined,
       emailVerified: false,
       disabled: false,
     });
@@ -56,7 +85,10 @@ export async function signup(req, res, next) {
       info: "Exchange customToken for an ID token using Firebase client SDK.",
     });
   } catch (err) {
-    if (err?.code === "auth/email-already-exists") return res.status(409).json({ error: "Email already in use" });
+    if (err?.code === "auth/email-already-exists") {
+      return res.status(409).json({ error: "Email already in use" });
+    }
+
     next(err);
   }
 }
@@ -65,11 +97,22 @@ export async function signin(req, res, next) {
   try {
     const { email, password } = req.body || {};
 
-    if (!isValidEmail(email)) return res.status(400).json({ error: "Valid email required" });
-    if (typeof password !== "string" || !password || password.length > 4096) return res.status(400).json({ error: "Password required" });
+    if (!isValidEmail(email)) {
+      return res.status(400).json({ error: "Valid email required" });
+    }
+
+    if (
+      typeof password !== "string" ||
+      !password ||
+      password.length > 4096
+    ) {
+      return res.status(400).json({ error: "Password required" });
+    }
 
     if (!FIREBASE_WEB_API_KEY) {
-      return res.status(500).json({ error: "Server missing FIREBASE_WEB_API_KEY config" });
+      return res.status(500).json({
+        error: "Server missing FIREBASE_WEB_API_KEY config",
+      });
     }
 
     const url = `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${FIREBASE_WEB_API_KEY}`;
@@ -88,9 +131,20 @@ export async function signin(req, res, next) {
     const data = await response.json();
 
     if (!response.ok) {
-      const firebaseError = data?.error?.message || "Authentication failed";
-      if (firebaseError === "USER_DISABLED") return res.status(403).json({ error: "Account disabled", code: "USER_DISABLED" });
-      return res.status(401).json({ error: "Invalid email or password", code: "INVALID_CREDENTIALS" });
+      const firebaseError =
+        data?.error?.message || "Authentication failed";
+
+      if (firebaseError === "USER_DISABLED") {
+        return res.status(403).json({
+          error: "Account disabled",
+          code: "USER_DISABLED",
+        });
+      }
+
+      return res.status(401).json({
+        error: "Invalid email or password",
+        code: "INVALID_CREDENTIALS",
+      });
     }
 
     return res.json({
@@ -115,17 +169,13 @@ export async function signout(req, res, next) {
       });
     }
 
-    const decoded = await auth.verifyIdToken(
-      token,
-      true
-    );
+    const decoded = await auth.verifyIdToken(token, true);
 
     await auth.revokeRefreshTokens(decoded.uid);
 
     await db.collection("users").doc(decoded.uid).set(
       {
-        lastSignoutAt:
-          FieldValue.serverTimestamp(),
+        lastSignoutAt: FieldValue.serverTimestamp(),
       },
       {
         merge: true,
@@ -163,31 +213,96 @@ export async function signout(req, res, next) {
   }
 }
 
+// Initialize the Firestore profile after Firebase signup.
+
+export async function initializeProfile(req, res, next) {
+  try {
+    const uid = req.user?.uid;
+
+    if (!uid) {
+      return res.status(401).json({ error: "Unauthenticated" });
+    }
+
+    if (!Array.isArray(req.body?.interests)) {
+      return res.status(400).json({
+        error: "interests must be an array",
+      });
+    }
+
+    const user = await auth.getUser(uid);
+
+    const { profile, sendWelcome } = await ensureUserProfile({
+      db,
+      user,
+      timestamp,
+      interests: req.body.interests,
+      signup: req.user.firebase?.sign_in_provider === "password",
+    });
+
+    if (sendWelcome) {
+      void deliverAccountWelcome({
+        db,
+        user,
+        send: sendAccountWelcomeEmail,
+        timestamp,
+      }).catch((error) =>
+        console.error(
+          "Account welcome delivery error:",
+          error?.code || error?.name
+        )
+      );
+    }
+
+    return res.json({
+      uid,
+      interests: profile.interests,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function me(req, res, next) {
   try {
     const uid = req.user?.uid;
 
-    if (!uid) return res.status(401).json({ error: "Unauthenticated" });
+    if (!uid) {
+      return res.status(401).json({ error: "Unauthenticated" });
+    }
 
     const userDoc = await db.collection("users").doc(uid).get();
 
-    if (!userDoc.exists) {
-      return res.json({
-        uid,
-        email: req.user.email || null,
-        displayName: req.user.name || null,
-        interests: [],
-        claims: req.user,
-      });
-    }
+    let profile = userDoc.data() || {};
 
-    const profile = userDoc.data() || {};
+    if (needsProfileRepair(profile)) {
+      try {
+        const user = await auth.getUser(uid);
+
+        // Avoid racing a new signup's selected interests.
+        // Repair older profiles without sending a welcome email.
+        if (!isRecentAccount(user)) {
+          ({ profile } = await ensureUserProfile({
+            db,
+            user,
+            timestamp,
+          }));
+        }
+      } catch (error) {
+        console.error(
+          "Account profile repair failed:",
+          uid,
+          error?.code || error?.name
+        );
+      }
+    }
 
     return res.json({
       uid,
       email: profile.email || req.user.email || null,
-      displayName: profile.displayName || null,
-      interests: Array.isArray(profile.interests) ? profile.interests : [],
+      displayName: profile.displayName || req.user.name || null,
+      interests: Array.isArray(profile.interests)
+        ? profile.interests
+        : [],
       role: profile.role || "user",
       auth_time: req.user.auth_time,
       claims: req.user,
@@ -197,30 +312,31 @@ export async function me(req, res, next) {
   }
 }
 
-function normalizeInterests(interests) {
-  if (!Array.isArray(interests)) return [];
-  return [...new Set(interests.filter((value) => typeof value === "string").map((value) => value.trim().toLowerCase()).filter((value) => ALLOWED_INTERESTS.has(value)))];
-}
-
 export async function updateInterests(req, res, next) {
   try {
     const uid = req.user?.uid;
 
-    if (!uid) return res.status(401).json({ error: "Unauthenticated" });
+    if (!uid) {
+      return res.status(401).json({ error: "Unauthenticated" });
+    }
 
     if (!Array.isArray(req.body?.interests)) {
-      return res.status(400).json({ error: "interests must be an array" });
+      return res.status(400).json({
+        error: "interests must be an array",
+      });
     }
 
     const interests = normalizeInterests(req.body.interests);
 
-    await db.collection("users").doc(uid).set(
-      {
-        interests,
-        updatedAt: FieldValue.serverTimestamp(),
-      },
-      { merge: true }
-    );
+    const user = await auth.getUser(uid);
+
+    await ensureUserProfile({
+      db,
+      user,
+      timestamp,
+      interests,
+      update: true,
+    });
 
     return res.json({ interests });
   } catch (err) {
@@ -233,8 +349,13 @@ export async function mirrorAuthedEmail(req, res, next) {
     const uid = req.user?.uid;
     const email = req.user?.email;
 
-    if (!uid) return res.status(401).json({ error: "Unauthenticated" });
-    if (!email) return res.status(400).json({ error: "No email on session" });
+    if (!uid) {
+      return res.status(401).json({ error: "Unauthenticated" });
+    }
+
+    if (!email) {
+      return res.status(400).json({ error: "No email on session" });
+    }
 
     await db.collection("users").doc(uid).set(
       {
@@ -253,7 +374,10 @@ export async function mirrorAuthedEmail(req, res, next) {
 // Subscribers
 
 function isValidEmail(email) {
-  return typeof email === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+  return (
+    typeof email === "string" &&
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+  );
 }
 
 export async function subscribe(req, res, next) {
@@ -295,31 +419,33 @@ export async function subscribe(req, res, next) {
 
     const subscriberRef = db.collection("subscribers").doc(normalized);
 
-    const shouldSendWelcome = await db.runTransaction(async (transaction) => {
-      const existing = await transaction.get(subscriberRef);
+    const shouldSendWelcome = await db.runTransaction(
+      async (transaction) => {
+        const existing = await transaction.get(subscriberRef);
 
-      const subscriberData = {
-        email: normalized,
-        subscribed: true,
-        updatedAt: FieldValue.serverTimestamp(),
-      };
+        const subscriberData = {
+          email: normalized,
+          subscribed: true,
+          updatedAt: FieldValue.serverTimestamp(),
+        };
 
-      if (!existing.exists) {
-        subscriberData.createdAt = FieldValue.serverTimestamp();
+        if (!existing.exists) {
+          subscriberData.createdAt = FieldValue.serverTimestamp();
+        }
+
+        if (interests !== undefined) {
+          subscriberData.interests = interests;
+        }
+
+        if (existing.exists) {
+          transaction.update(subscriberRef, subscriberData);
+        } else {
+          transaction.set(subscriberRef, subscriberData);
+        }
+
+        return !existing.exists || existing.data()?.subscribed !== true;
       }
-
-      if (interests !== undefined) {
-        subscriberData.interests = interests;
-      }
-
-      if (existing.exists) {
-        transaction.update(subscriberRef, subscriberData);
-      } else {
-        transaction.set(subscriberRef, subscriberData);
-      }
-
-      return !existing.exists || existing.data()?.subscribed !== true;
-    });
+    );
 
     if (shouldSendWelcome) {
       void Promise.resolve()
@@ -338,7 +464,10 @@ export async function subscribe(req, res, next) {
 export async function subscriberCount(req, res, next) {
   try {
     const snapshot = await db.collection("subscribers").count().get();
-    return res.json({ totalSubscribers: snapshot.data().count });
+
+    return res.json({
+      totalSubscribers: snapshot.data().count,
+    });
   } catch (err) {
     next(err);
   }
@@ -349,7 +478,12 @@ export async function subscriberCount(req, res, next) {
 export async function getCareers(req, res, next) {
   try {
     const snapshot = await db.collection("careers").get();
-    const careers = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+
+    const careers = snapshot.docs.map((doc) => ({
+      id: doc.id,
+      ...doc.data(),
+    }));
+
     return res.json({ careers });
   } catch (err) {
     next(err);
@@ -360,9 +494,16 @@ export async function getCareer(req, res, next) {
   try {
     const doc = await db.collection("careers").doc(req.params.id).get();
 
-    if (!doc.exists) return res.status(404).json({ error: "Career not found" });
+    if (!doc.exists) {
+      return res.status(404).json({ error: "Career not found" });
+    }
 
-    return res.json({ career: { id: doc.id, ...doc.data() } });
+    return res.json({
+      career: {
+        id: doc.id,
+        ...doc.data(),
+      },
+    });
   } catch (err) {
     next(err);
   }
@@ -372,7 +513,17 @@ export async function addCareers(req, res, next) {
   try {
     const careers = Array.isArray(req.body) ? req.body : [req.body];
 
-    if (careers.length === 0 || careers.length > 25 || careers.some(job => !job || typeof job !== "object" || Array.isArray(job))) return res.status(400).json({ error: "Provide between 1 and 25 valid job postings" });
+    if (
+      careers.length === 0 ||
+      careers.length > 25 ||
+      careers.some(
+        (job) => !job || typeof job !== "object" || Array.isArray(job)
+      )
+    ) {
+      return res.status(400).json({
+        error: "Provide between 1 and 25 valid job postings",
+      });
+    }
 
     const batch = db.batch();
     const careersRef = db.collection("careers");
@@ -389,7 +540,9 @@ export async function addCareers(req, res, next) {
 
     await batch.commit();
 
-    return res.json({ message: `${careers.length} job(s) added successfully.` });
+    return res.json({
+      message: `${careers.length} job(s) added successfully.`,
+    });
   } catch (err) {
     next(err);
   }
@@ -397,12 +550,15 @@ export async function addCareers(req, res, next) {
 
 async function resolveJobTitle(jobId, suppliedTitle) {
   const jobTitle = suppliedTitle ? String(suppliedTitle).trim() : null;
+
   if (jobTitle || !jobId) return jobTitle;
 
   const jobDoc = await db.collection("careers").doc(String(jobId)).get();
+
   if (!jobDoc.exists) return null;
 
   const data = jobDoc.data() || {};
+
   return data.title || data.name || data.jobTitle || null;
 }
 
@@ -410,8 +566,16 @@ async function resolveJobTitle(jobId, suppliedTitle) {
 
 export async function listVolunteers(req, res, next) {
   try {
-    const snapshot = await db.collection("volunteers").orderBy("createdAt", "desc").limit(100).get();
-    const volunteers = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+    const snapshot = await db
+      .collection("volunteers")
+      .orderBy("createdAt", "desc")
+      .limit(100)
+      .get();
+
+    const volunteers = snapshot.docs.map((doc) => ({
+      id: doc.id,
+      ...doc.data(),
+    }));
 
     return res.json({ volunteers });
   } catch (err) {
@@ -421,14 +585,31 @@ export async function listVolunteers(req, res, next) {
 
 export async function applyVolunteer(req, res, next) {
   try {
-    const { firstName, middleName, lastName, phone, email, socials, jobId, jobTitle: jtRaw } = req.body || {};
+    const {
+      firstName,
+      middleName,
+      lastName,
+      phone,
+      email,
+      socials,
+      jobId,
+      jobTitle: jtRaw,
+    } = req.body || {};
 
     if (
-      ![firstName, lastName, phone, email].every(value => typeof value === "string" && value.trim()) ||
-      !isValidEmail(email.trim()) || email.length > 254 || email.includes("/") ||
-      firstName.length > 100 || lastName.length > 100 || phone.length > 40
+      ![firstName, lastName, phone, email].every(
+        (value) => typeof value === "string" && value.trim()
+      ) ||
+      !isValidEmail(email.trim()) ||
+      email.length > 254 ||
+      email.includes("/") ||
+      firstName.length > 100 ||
+      lastName.length > 100 ||
+      phone.length > 40
     ) {
-      return res.status(400).json({ error: "Valid firstName, lastName, phone, and email are required." });
+      return res.status(400).json({
+        error: "Valid firstName, lastName, phone, and email are required.",
+      });
     }
 
     let socialsParsed = [];
@@ -437,7 +618,10 @@ export async function applyVolunteer(req, res, next) {
       try {
         socialsParsed = JSON.parse(socials);
       } catch {
-        socialsParsed = socials.split(",").map((s) => s.trim()).filter(Boolean);
+        socialsParsed = socials
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
       }
     } else if (Array.isArray(socials)) {
       socialsParsed = socials;
@@ -449,13 +633,26 @@ export async function applyVolunteer(req, res, next) {
       socialsParsed.forEach((entry) => {
         if (typeof entry !== "string") return;
 
-        const [platform, handle] = entry.split(/[:=]/).map((s) => s.trim());
+        const [platform, handle] = entry
+          .split(/[:=]/)
+          .map((s) => s.trim());
 
-        if (/^[a-z0-9_-]{1,32}$/i.test(platform) && handle.length <= 200) socialsNormalized[platform.toLowerCase()] = handle;
+        if (
+          /^[a-z0-9_-]{1,32}$/i.test(platform) &&
+          handle.length <= 200
+        ) {
+          socialsNormalized[platform.toLowerCase()] = handle;
+        }
       });
     } else if (socialsParsed && typeof socialsParsed === "object") {
       Object.entries(socialsParsed).forEach(([platform, handle]) => {
-        if (/^[a-z0-9_-]{1,32}$/i.test(platform) && typeof handle === "string" && handle.length <= 200) socialsNormalized[platform.toLowerCase()] = handle.trim();
+        if (
+          /^[a-z0-9_-]{1,32}$/i.test(platform) &&
+          typeof handle === "string" &&
+          handle.length <= 200
+        ) {
+          socialsNormalized[platform.toLowerCase()] = handle.trim();
+        }
       });
     }
 
@@ -466,7 +663,13 @@ export async function applyVolunteer(req, res, next) {
     let resumeUrl = null;
 
     if (req.file) {
-      if (!bucket) return res.status(503).json({ error: "Resume uploads are not configured", code: "STORAGE_UNAVAILABLE" });
+      if (!bucket) {
+        return res.status(503).json({
+          error: "Resume uploads are not configured",
+          code: "STORAGE_UNAVAILABLE",
+        });
+      }
+
       const ext = mime.getExtension(req.file.mimetype) || "bin";
       const fileName = `volunteers/${docRef.id}/resume.${ext}`;
       const file = bucket.file(fileName);
@@ -474,7 +677,10 @@ export async function applyVolunteer(req, res, next) {
       await file.save(req.file.buffer, {
         contentType: req.file.mimetype,
         resumable: false,
-        metadata: { cacheControl: "private, max-age=0, no-transform", contentDisposition: "attachment" },
+        metadata: {
+          cacheControl: "private, max-age=0, no-transform",
+          contentDisposition: "attachment",
+        },
       });
 
       const [signedUrl] = await file.getSignedUrl({
@@ -527,7 +733,9 @@ export async function applyVolunteer(req, res, next) {
         jobId: jobId ? String(jobId) : undefined,
       }),
     ]).then((results) => {
-      const failed = results.filter((result) => result.status === "rejected");
+      const failed = results.filter(
+        (result) => result.status === "rejected"
+      );
 
       if (failed.length) {
         console.error(
@@ -541,7 +749,10 @@ export async function applyVolunteer(req, res, next) {
       message: "Application received",
       id: docRef.id,
       resumeUploaded: Boolean(req.file),
-      job: { id: jobId || null, title: jobTitle || null },
+      job: {
+        id: jobId || null,
+        title: jobTitle || null,
+      },
     });
   } catch (err) {
     next(err);
