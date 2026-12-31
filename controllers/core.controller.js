@@ -16,7 +16,7 @@ import {
   needsProfileRepair,
   ensureUserProfile,
   deliverAccountWelcome,
-} from "../services/user-profile.service.js";
+} from "../services/user-profile.js";
 
 const FIREBASE_WEB_API_KEY = process.env.FIREBASE_WEB_API_KEY;
 const MIN_PASSWORD_LEN = Number(process.env.MIN_PASSWORD_LEN || 8);
