@@ -24,7 +24,7 @@ function getClient() {
 
   if (!token) {
     throw new Error(
-      "Missing POSTMARK_TOKEN. Set it in your environment or .env before calling sendWelcomeEmail()."
+      "Missing POSTMARK_TOKEN. Set it in your environment or .env before sending email."
     );
   }
 
@@ -397,6 +397,73 @@ ${TAGLINE}
 
 The Value Visuals Team
     `,
+
+    footerNote,
+  });
+}
+
+// ============================================================
+// Application account welcome (not a marketing subscription)
+// ============================================================
+
+export async function sendAccountWelcomeEmail({ to, displayName }) {
+  const greeting = displayName
+    ? `Welcome, ${displayName}.`
+    : "Welcome to Value Visuals.";
+
+  const description =
+    "Your Value Visuals workspace is ready.";
+
+  const message =
+    "Explore global markets, track your portfolio, and personalize your research across commodities and asset classes.";
+
+  const footerNote =
+    "You received this email because an account was created at app.valuevisuals.io. If you did not create this account, please contact us.";
+
+  return sendRenderedEmail({
+    to,
+
+    subject: "Welcome to Value Visuals — your account is ready",
+
+    category: "ACCOUNT CREATED",
+
+    title: greeting,
+
+    description,
+
+    body: `
+      <p style="margin:0 0 20px;">
+        ${escapeHtml(message)}
+      </p>
+
+      ${renderButton("Open your workspace", APP_URL)}
+
+      <p style="font-size:12px;margin:10px 0 0;">
+        ${link("app.valuevisuals.io", APP_URL)}
+      </p>
+
+      ${renderRule()}
+
+      <p style="margin:0 0 16px;">
+        ${TAGLINE}
+      </p>
+
+      <p style="margin:0;">
+        <strong>The Value Visuals Team</strong>
+      </p>
+    `,
+
+    textBody: `${greeting}
+
+${description}
+
+${message}
+
+Open your workspace: ${APP_URL}
+
+${TAGLINE}
+
+The Value Visuals Team`,
 
     footerNote,
   });

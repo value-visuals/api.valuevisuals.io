@@ -74,6 +74,7 @@ router.put("/user/metalswallet", ...privateApi, wallets.updatePreciousHolding);
 router.post("/user/metalswallet", ...privateApi, wallets.savePreciousHolding);
 router.delete("/user/metalswallet", ...privateApi, wallets.deletePreciousHolding);
 router.put("/user/email/mirror", ...privateApi, c.mirrorAuthedEmail);
+router.post("/user/profile", ...privateApi, c.initializeProfile);
 router.put("/user/interests", ...privateApi, c.updateInterests);
 
 export default router;
