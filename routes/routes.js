@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { upload } from "../config/upload.js";
 import { requireAuth, requireAdmin } from "../middlewares/auth.js";
+import { validateEmail } from "../middlewares/email-validation.js";
 import { marketLimiter, polymarketLimiter, subscribeLimiter, applyLimiter, privateLimiter } from "../middlewares/traffic.js";
 import * as c from "../controllers/core.controller.js";
 import * as crypto from "../controllers/crypto.controller.js";
@@ -26,7 +27,7 @@ router.get("/health", c.health);
 router.post("/auth/signout", ...privateApi, c.signout);
 router.get("/me", ...privateApi, c.me);
 
-router.post("/subscribe", subscribeLimiter, c.subscribe);
+router.post("/subscribe", subscribeLimiter, noStore, validateEmail, c.subscribe);
 router.get("/subscribers/count", marketLimiter, publicCache, c.subscriberCount);
 router.get("/get-careers", marketLimiter, c.getCareers);
 router.get("/get-career/:id", marketLimiter, c.getCareer);
