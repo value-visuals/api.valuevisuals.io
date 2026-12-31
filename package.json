@@ -1,6 +1,6 @@
 {
   "name": "value-visuals-api",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Value Visuals API",
   "type": "module",
   "main": "index.js",
@@ -24,7 +24,6 @@
     "mime": "4.1.2",
     "morgan": "1.12.1",
     "multer": "2.5.0",
-    "node-fetch": "^3.3.2",
     "postmark": "5.1.1"
   },
   "devDependencies": {
