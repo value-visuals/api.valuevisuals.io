@@ -2,6 +2,7 @@ import mime from "mime";
 import { FieldValue } from "firebase-admin/firestore";
 import { auth, db, bucket } from "../config/firebase.js";
 import { sendWelcomeEmail, sendAccountWelcomeEmail, sendVolunteerApplicationReceipt, notifyAdminOfVolunteer } from "../mail/postmark.js";
+import { validateSignupEmail } from "../middlewares/email-validation.js";
 import { normalizeInterests, isRecentAccount, needsProfileRepair, ensureUserProfile, deliverAccountWelcome } from "../services/user-profile.js";
 
 const timestamp = () => FieldValue.serverTimestamp();
@@ -13,6 +14,15 @@ export async function health(_req, res) {
 }
 
 // Auth
+
+export async function validateSignup(req, res, next) {
+  try {
+    const signupProof = await issueSignupProof({ db, email: req.body.email });
+    return res.json({ ok: true, signupProof });
+  } catch (err) {
+    next(err);
+  }
+}
 
 export async function signout(req, res, next) {
   try {
@@ -35,13 +45,21 @@ export async function signout(req, res, next) {
 export async function initializeProfile(req, res, next) {
   try {
     const uid = req.user?.uid;
-    if (!uid) { return res.status(401).json({ error: "Unauthenticated" }); }
-    if (!Array.isArray(req.body?.interests)) { return res.status(400).json({ error: "interests must be an array" }); }
+    if (!uid) return res.status(401).json({ error: "Unauthenticated" });
+    if (!Array.isArray(req.body?.interests)) return res.status(400).json({ error: "interests must be an array" });
+
     const user = await auth.getUser(uid);
-    const { profile, sendWelcome } = await ensureUserProfile({ db, user, timestamp, interests: req.body.interests, signup: req.user.firebase?.sign_in_provider === "password" });
+    const signup = req.user.firebase?.sign_in_provider === "password" && isRecentAccount(user);
+    const signupValidated = signup && await validateSignupEmail(user.email, req.body.turnstileToken);
+
+    const { profile, sendWelcome } = await ensureUserProfile({
+      db, user, timestamp, interests: req.body.interests, signup, signupValidated,
+    });
+
     if (sendWelcome) {
-      void deliverAccountWelcome({ db, user, send: sendAccountWelcomeEmail, timestamp }).catch((error) => console.error("Account welcome delivery error:", error?.code || error?.name));
+      void deliverAccountWelcome({ db, user, send: sendAccountWelcomeEmail, timestamp }).catch(error => console.error("Account welcome delivery error:", error?.code || error?.name));
     }
+
     return res.json({ uid, interests: profile.interests });
   } catch (err) {
     next(err);
@@ -116,28 +134,26 @@ export async function subscribe(req, res, next) {
       if (!Array.isArray(interests) || interests.length < 1 || interests.length > 20 || !interests.every((interest) => typeof interest === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(interest)) || new Set(interests).size !== interests.length) { return res.status(400).json({ error: "Invalid subscription interests" }); }
     }
     const subscriberRef = db.collection("subscribers").doc(normalized);
-    const shouldSendWelcome = await db.runTransaction(
-      async (transaction) => {
-        const existing = await transaction.get(subscriberRef);
-        const subscriberData = {
-          email: normalized,
-          subscribed: true,
-          updatedAt: FieldValue.serverTimestamp(),
-        };
-        if (!existing.exists) {
-          subscriberData.createdAt = FieldValue.serverTimestamp();
-        }
-        if (interests !== undefined) {
-          subscriberData.interests = interests;
-        }
-        if (existing.exists) {
-          transaction.update(subscriberRef, subscriberData);
-        } else {
-          transaction.set(subscriberRef, subscriberData);
-        }
-        return !existing.exists || existing.data()?.subscribed !== true;
+    const shouldSendWelcome = await db.runTransaction(async (transaction) => {
+      const existing = await transaction.get(subscriberRef);
+      const subscriberData = {
+        email: normalized,
+        subscribed: true,
+        updatedAt: FieldValue.serverTimestamp(),
+      };
+      if (!existing.exists) {
+        subscriberData.createdAt = FieldValue.serverTimestamp();
       }
-    );
+      if (interests !== undefined) {
+        subscriberData.interests = interests;
+      }
+      if (existing.exists) {
+        transaction.update(subscriberRef, subscriberData);
+      } else {
+        transaction.set(subscriberRef, subscriberData);
+      }
+      return !existing.exists || existing.data()?.subscribed !== true;
+    });
     if (shouldSendWelcome) {
       void Promise.resolve()
         .then(() => sendWelcomeEmail(normalized))
@@ -174,7 +190,7 @@ export async function getCareer(req, res, next) {
   try {
     const doc = await db.collection("careers").doc(req.params.id).get();
     if (!doc.exists) { return res.status(404).json({ error: "Career not found" }); }
-    return res.json({ career: { id: doc.id, ...doc.data() } });
+    return res.json({ id: doc.id, ...doc.data() });
   } catch (err) {
     next(err);
   }
@@ -264,10 +280,7 @@ export async function applyVolunteer(req, res, next) {
       await file.save(req.file.buffer, {
         contentType: req.file.mimetype,
         resumable: false,
-        metadata: {
-          cacheControl: "private, max-age=0, no-transform",
-          contentDisposition: "attachment",
-        },
+        metadata: { cacheControl: "private, max-age=0, no-transform", contentDisposition: "attachment" },
       });
       const [signedUrl] = await file.getSignedUrl({
         action: "read",
@@ -302,17 +315,8 @@ export async function applyVolunteer(req, res, next) {
       createdAt: new Date().toISOString(),
     };
     void Promise.allSettled([
-      sendVolunteerApplicationReceipt({
-        to: normalizedEmail,
-        firstName,
-        jobTitle,
-        jobId: jobId ? String(jobId) : undefined,
-      }),
-      notifyAdminOfVolunteer({
-        applicant: applicantPayload,
-        jobTitle,
-        jobId: jobId ? String(jobId) : undefined,
-      }),
+      sendVolunteerApplicationReceipt({ to: normalizedEmail, firstName, jobTitle, jobId: jobId ? String(jobId) : undefined }),
+      notifyAdminOfVolunteer({ applicant: applicantPayload, jobTitle, jobId: jobId ? String(jobId) : undefined }),
     ]).then((results) => {
       const failed = results.filter((result) => result.status === "rejected");
       if (failed.length) {
@@ -323,10 +327,7 @@ export async function applyVolunteer(req, res, next) {
       message: "Application received",
       id: docRef.id,
       resumeUploaded: Boolean(req.file),
-      job: {
-        id: jobId || null,
-        title: jobTitle || null,
-      },
+      job: { id: jobId || null, title: jobTitle || null },
     });
   } catch (err) {
     next(err);
