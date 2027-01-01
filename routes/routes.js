@@ -1,8 +1,8 @@
 import { Router } from "express";
 import { upload } from "../config/upload.js";
 import { requireAuth, requireAdmin } from "../middlewares/auth.js";
-import { validateEmail } from "../middlewares/email-validation.js";
-import { marketLimiter, polymarketLimiter, subscribeLimiter, applyLimiter, privateLimiter } from "../middlewares/traffic.js";
+import { validateEmail, validateSignin } from "../middlewares/email-validation.js";
+import { marketLimiter, polymarketLimiter, subscribeLimiter, applyLimiter, privateLimiter, authValidationLimiter } from "../middlewares/traffic.js";
 import * as c from "../controllers/core.controller.js";
 import * as crypto from "../controllers/crypto.controller.js";
 import * as metals from "../controllers/metals.controller.js";
@@ -24,6 +24,7 @@ const privateApi = [privateLimiter, noStore, requireAuth];
 router.get("/health", c.health);
 
 // Authentication is handled by Firebase. Protected account routes require an ID token.
+router.post("/auth/validate/signin", noStore, authValidationLimiter, validateSignin, (_req, res) => res.json({ ok: true }));
 router.post("/auth/signout", ...privateApi, c.signout);
 router.get("/me", ...privateApi, c.me);
 
@@ -47,6 +48,7 @@ router.get("/metals/chart", marketLimiter, publicCache, metals.getChart);
 // Homepage: all five assets and 24h rankings; market-cap chart uses recorded caps only.
 router.get("/market/overview", marketLimiter, publicCache, market.getOverview);
 router.get("/market/cap/chart", marketLimiter, publicCache, market.getMarketCapChart);
+
 // Admin-only: verify warmup, refresh and TTL on this exact API process.
 router.get("/market/cache-status", ...privateApi, requireAdmin, market.getCacheStatus);
 
