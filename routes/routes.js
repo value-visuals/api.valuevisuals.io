@@ -47,6 +47,7 @@ router.get("/metals/chart", marketLimiter, publicCache, metals.getChart);
 // Homepage: all five assets and 24h rankings; market-cap chart uses recorded caps only.
 router.get("/market/overview", marketLimiter, publicCache, market.getOverview);
 router.get("/market/cap/chart", marketLimiter, publicCache, market.getMarketCapChart);
+
 // Admin-only: verify warmup, refresh and TTL on this exact API process.
 router.get("/market/cache-status", ...privateApi, requireAdmin, market.getCacheStatus);
 
