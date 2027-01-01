@@ -5,6 +5,7 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const INTEREST_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
 const DOMAIN_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
 const missingRecord = error => ["ENODATA", "ENOTFOUND"].includes(error?.code);
+
 const unavailable = () => ({ status: 503, error: "Form verification is temporarily unavailable" });
 
 const getEmailDomain = email => {
@@ -19,8 +20,9 @@ export async function validateEmailDomain(email, resolver = new Resolver({ timeo
   if (!domain) return false;
 
   let mx = [];
-  try { mx = await resolver.resolveMx(domain); }
-  catch (error) {
+  try {
+    mx = await resolver.resolveMx(domain);
+  } catch (error) {
     if (error?.code === "ENOTFOUND") return false;
     if (error?.code !== "ENODATA") throw error;
   }
@@ -30,7 +32,6 @@ export async function validateEmailDomain(email, resolver = new Resolver({ timeo
   const addresses = await Promise.allSettled([resolver.resolve4(domain), resolver.resolve6(domain)]);
   if (addresses.some(result => result.status === "fulfilled" && result.value.length > 0)) return true;
   if (addresses.some(result => result.status === "rejected" && !missingRecord(result.reason))) throw new Error("DNS lookup unavailable");
-
   return false;
 }
 
@@ -51,8 +52,10 @@ async function verifyForm(body, { action, secretEnv, hostnameEnv, verifyDomain =
 
   try {
     const challenge = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
-      method: "POST", body: new URLSearchParams({ secret, response: turnstileToken }),
-      redirect: "error", signal: AbortSignal.timeout(5000),
+      method: "POST",
+      body: new URLSearchParams({ secret, response: turnstileToken }),
+      redirect: "error",
+      signal: AbortSignal.timeout(5000),
     });
 
     if (!challenge.ok) return unavailable();
@@ -91,3 +94,7 @@ export async function validateSignupEmail(email, turnstileToken) {
   });
   return !failure;
 }
+
+export const validateSignin = validateForm({
+  action: "signin", secretEnv: "APP_CLOUDFLARE_TURNSTILE_SECRET_KEY", hostnameEnv: "APP_CLOUDFLARE_TURNSTILE_HOSTNAME", verifyDomain: false,
+});
