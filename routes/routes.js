@@ -1,7 +1,8 @@
 import { Router } from "express";
 import { upload } from "../config/upload.js";
 import { requireAuth, requireAdmin } from "../middlewares/auth.js";
-import { marketLimiter, polymarketLimiter, authLimiter, subscribeLimiter, applyLimiter, privateLimiter } from "../middlewares/traffic.js";
+import { validateEmail, validateSignin } from "../middlewares/email-validation.js";
+import { marketLimiter, polymarketLimiter, subscribeLimiter, applyLimiter, privateLimiter, authValidationLimiter } from "../middlewares/traffic.js";
 import * as c from "../controllers/core.controller.js";
 import * as crypto from "../controllers/crypto.controller.js";
 import * as metals from "../controllers/metals.controller.js";
@@ -22,13 +23,12 @@ const privateApi = [privateLimiter, noStore, requireAuth];
 
 router.get("/health", c.health);
 
-// Sign-in remains optional for browsing. Sign-in/registration are rate-limited.
-router.post("/auth/signup", authLimiter, noStore, c.signup);
-router.post("/auth/signin", authLimiter, noStore, c.signin);
+// Authentication is handled by Firebase. Protected account routes require an ID token.
+router.post("/auth/validate/signin", noStore, authValidationLimiter, validateSignin, (_req, res) => res.json({ ok: true }));
 router.post("/auth/signout", ...privateApi, c.signout);
 router.get("/me", ...privateApi, c.me);
 
-router.post("/subscribe", subscribeLimiter, c.subscribe);
+router.post("/subscribe", subscribeLimiter, noStore, validateEmail, c.subscribe);
 router.get("/subscribers/count", marketLimiter, publicCache, c.subscriberCount);
 router.get("/get-careers", marketLimiter, c.getCareers);
 router.get("/get-career/:id", marketLimiter, c.getCareer);
@@ -48,6 +48,7 @@ router.get("/metals/chart", marketLimiter, publicCache, metals.getChart);
 // Homepage: all five assets and 24h rankings; market-cap chart uses recorded caps only.
 router.get("/market/overview", marketLimiter, publicCache, market.getOverview);
 router.get("/market/cap/chart", marketLimiter, publicCache, market.getMarketCapChart);
+
 // Admin-only: verify warmup, refresh and TTL on this exact API process.
 router.get("/market/cache-status", ...privateApi, requireAdmin, market.getCacheStatus);
 
@@ -74,6 +75,7 @@ router.put("/user/metalswallet", ...privateApi, wallets.updatePreciousHolding);
 router.post("/user/metalswallet", ...privateApi, wallets.savePreciousHolding);
 router.delete("/user/metalswallet", ...privateApi, wallets.deletePreciousHolding);
 router.put("/user/email/mirror", ...privateApi, c.mirrorAuthedEmail);
+router.post("/user/profile", ...privateApi, c.initializeProfile);
 router.put("/user/interests", ...privateApi, c.updateInterests);
 
 export default router;
