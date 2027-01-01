@@ -93,8 +93,16 @@ export function createMarketSeriesCache({
 
         entry.lastError = null;
 
-        entry.expiresAt =
-          now() + (candles.length ? ttlMs : EMPTY_RETRY_MS);
+        const refreshedAt = now();
+
+        const nextBoundary =
+          refreshedAt + (300_000 - (refreshedAt % 300_000));
+
+        entry.expiresAt = candles.length
+          ? awaitFresh
+            ? Math.min(refreshedAt + ttlMs, nextBoundary)
+            : refreshedAt + ttlMs
+          : refreshedAt + EMPTY_RETRY_MS;
 
         return entry.candles;
       } catch (error) {
@@ -197,6 +205,7 @@ export function createMarketSeriesCache({
       fresh:
         entry.loaded &&
         entry.candles.length > 0 &&
+        !entry.lastError &&
         entry.expiresAt > time,
 
       loading: Boolean(entry.loading),
