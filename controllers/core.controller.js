@@ -15,15 +15,6 @@ export async function health(_req, res) {
 
 // Auth
 
-export async function validateSignup(req, res, next) {
-  try {
-    const signupProof = await issueSignupProof({ db, email: req.body.email });
-    return res.json({ ok: true, signupProof });
-  } catch (err) {
-    next(err);
-  }
-}
-
 export async function signout(req, res, next) {
   try {
     const [, token] = (req.headers.authorization || "").split(" ");
