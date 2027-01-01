@@ -14,16 +14,18 @@ import { getPortfolioSummary as getEthSummary, getPortfolioChart as getEthChart 
 import { getPolymarketBitcoin, getPolymarketEthereum, getPolymarketMonero, getPolymarketGold, getPolymarketSilver } from "../controllers/polymarket.controller.js";
 
 const router = Router();
+
 const publicCache = (_req, res, next) => {
   res.set("Cache-Control", "public, max-age=20, stale-while-revalidate=40");
   next();
 };
+
 const noStore = (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); };
 const privateApi = [privateLimiter, noStore, requireAuth];
 
 router.get("/health", c.health);
 
-// Authentication is handled by Firebase. Protected account routes require an ID token.
+// Authentication
 router.post("/auth/validate/signin", noStore, authValidationLimiter, validateSignin, (_req, res) => res.json({ ok: true }));
 router.post("/auth/signout", ...privateApi, c.signout);
 router.get("/me", ...privateApi, c.me);
@@ -34,38 +36,41 @@ router.get("/get-careers", marketLimiter, c.getCareers);
 router.get("/get-career/:id", marketLimiter, c.getCareer);
 router.post("/add-careers", ...privateApi, requireAdmin, c.addCareers);
 
-// Applicant records contain private information and must never be public.
+// Volunteers
 router.get("/volunteers", ...privateApi, requireAdmin, c.listVolunteers);
 router.post("/volunteers/apply", applyLimiter, upload.single("resume"), c.applyVolunteer);
 
-// Public market reads: no bearer token required. Existing paths/shapes preserved.
-router.get("/crypto/global", marketLimiter, publicCache, crypto.getFirebaseGlobal);
-router.get("/crypto/summary", marketLimiter, publicCache, crypto.getFirebaseSummary);
-router.get("/crypto/chart", marketLimiter, publicCache, crypto.getFirebaseChart);
-router.get("/metals/summary", marketLimiter, publicCache, metals.getSummary);
-router.get("/metals/chart", marketLimiter, publicCache, metals.getChart);
+// Market data
+router.get("/crypto/global", marketLimiter, noStore, crypto.getFirebaseGlobal);
+router.get("/crypto/summary", marketLimiter, noStore, crypto.getFirebaseSummary);
+router.get("/crypto/chart", marketLimiter, noStore, crypto.getFirebaseChart);
+router.get("/metals/summary", marketLimiter, noStore, metals.getSummary);
+router.get("/metals/chart", marketLimiter, noStore, metals.getChart);
 
-// Homepage: all five assets and 24h rankings; market-cap chart uses recorded caps only.
-router.get("/market/overview", marketLimiter, publicCache, market.getOverview);
-router.get("/market/cap/chart", marketLimiter, publicCache, market.getMarketCapChart);
+// Market overview
+router.get("/market/overview", marketLimiter, noStore, market.getOverview);
+router.get("/market/cap/chart", marketLimiter, noStore, market.getMarketCapChart);
 
-// Admin-only: verify warmup, refresh and TTL on this exact API process.
+// Cache monitoring
 router.get("/market/cache-status", ...privateApi, requireAdmin, market.getCacheStatus);
 
-// AssetMarketCap: public rankings served from backend cache.
+// AssetMarketCap
 router.get("/market/caps", marketLimiter, publicCache, getAssetMarketCaps);
 
+// Polymarket
 router.get("/polymarket/bitcoin", polymarketLimiter, getPolymarketBitcoin);
 router.get("/polymarket/ethereum", polymarketLimiter, getPolymarketEthereum);
 router.get("/polymarket/monero", polymarketLimiter, getPolymarketMonero);
 router.get("/polymarket/gold", polymarketLimiter, getPolymarketGold);
 router.get("/polymarket/silver", polymarketLimiter, getPolymarketSilver);
 
-// Per-user holdings and portfolio summaries MUST always use a verified Firebase ID token.
+// Portfolio
 router.get("/portfolio/btc/summary", ...privateApi, getPortfolioSummary);
 router.get("/portfolio/btc/chart", ...privateApi, getPortfolioChart);
 router.get("/portfolio/eth/summary", ...privateApi, getEthSummary);
 router.get("/portfolio/eth/chart", ...privateApi, getEthChart);
+
+// Wallets
 router.get("/user/wallets", ...privateApi, wallets.getUserWallets);
 router.put("/user/wallets", ...privateApi, wallets.updateUserWallet);
 router.post("/user/wallets", ...privateApi, wallets.saveUserWallet);
@@ -74,6 +79,8 @@ router.get("/user/metalswallet", ...privateApi, wallets.getPreciousHoldings);
 router.put("/user/metalswallet", ...privateApi, wallets.updatePreciousHolding);
 router.post("/user/metalswallet", ...privateApi, wallets.savePreciousHolding);
 router.delete("/user/metalswallet", ...privateApi, wallets.deletePreciousHolding);
+
+// User accounts
 router.put("/user/email/mirror", ...privateApi, c.mirrorAuthedEmail);
 router.post("/user/profile", ...privateApi, c.initializeProfile);
 router.put("/user/interests", ...privateApi, c.updateInterests);
